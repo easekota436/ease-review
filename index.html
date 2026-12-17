@@ -9,7 +9,6 @@
       --primary: #1a56db;
       --primary-dark: #1342b0;
       --green: #16a34a;
-      --green-dark: #15803d;
       --dark: #111827;
       --muted: #6b7280;
       --bg: #f3f4f6;
@@ -80,10 +79,23 @@
       color: #fff;
       border-color: var(--primary);
     }
-    .count-bar {
-      font-size: 0.82rem;
-      color: var(--muted);
+    .toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
       margin-bottom: 10px;
+      gap: 8px;
+    }
+    .count-bar { font-size: 0.82rem; color: var(--muted); }
+    .shuffle-btn {
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--dark);
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
     }
     .card {
       background: var(--card);
@@ -177,7 +189,7 @@
       border: none;
       border-radius: 10px;
       padding: 12px 10px;
-      font-size: 0.88rem;
+      font-size: 0.85rem;
       font-weight: 700;
       cursor: pointer;
       text-align: center;
@@ -185,7 +197,7 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
-      transition: transform 0.08s ease, opacity 0.15s ease;
+      transition: transform 0.08s ease;
     }
     .btn:active { transform: scale(0.98); }
     .btn-android { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
@@ -264,7 +276,10 @@
 
   <main class="container">
     <div id="tabs" class="tabs"></div>
-    <div id="countBar" class="count-bar"></div>
+    <div id="toolbar" class="toolbar" style="display:none;">
+      <div id="countBar" class="count-bar"></div>
+      <button id="shuffleBtn" class="shuffle-btn" type="button">🔀 Shuffle</button>
+    </div>
     <div id="list">
       <div class="center-box">
         <div class="spinner"></div>
@@ -283,9 +298,10 @@
     let allItems = [];
     let activeCategory = "All";
     const markedIds = new Set();
-    const preloadedFiles = new Map(); // id -> File[]
+    const preloadedFiles = new Map();
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
-    // Detect in-app QR scanners / social WebViews
     (function checkWebView() {
       const ua = navigator.userAgent || "";
       if (/FBAN|FBAV|Instagram|WhatsApp|Line|Snapchat|Paytm|PhonePe|wv\)/i.test(ua)) {
@@ -300,6 +316,33 @@
       el.classList.add("show");
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => el.classList.remove("show"), duration);
+    }
+
+    function shuffle(arr) {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    }
+
+    // Handles commas, Enter/newlines, semicolons, and auto-appends .jpg if missing
+    function normalizeImages(rawList) {
+      if (!Array.isArray(rawList)) return [];
+      const out = [];
+      rawList.forEach((entry) => {
+        String(entry || "")
+          .split(/[\n,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .forEach((name) => {
+            if (!/^https?:\/\//i.test(name) && !/\.(jpe?g|png|webp|gif)$/i.test(name)) {
+              name += ".jpg";
+            }
+            out.push(name);
+          });
+      });
+      return out;
     }
 
     function getImgUrl(name) {
@@ -418,7 +461,7 @@
       const copied = await copyTextSafe(text);
       showToast(
         copied
-          ? "Review copied! Opening Google Maps — Tap 5★ & Paste."
+          ? "Review copied! Opening Google Maps — Rate & Paste."
           : "Opening Google Maps...",
         3000
       );
@@ -446,16 +489,14 @@
 
     function renderList() {
       const listEl = document.getElementById("list");
+      const toolbarEl = document.getElementById("toolbar");
       const countEl = document.getElementById("countBar");
       const filtered = activeCategory === "All"
         ? allItems
         : allItems.filter((i) => i.category === activeCategory);
 
-      countEl.textContent = filtered.length
-        ? `Showing ${filtered.length} ready review${filtered.length > 1 ? "s" : ""}`
-        : "";
-
       if (!filtered.length) {
+        toolbarEl.style.display = "none";
         listEl.innerHTML = `
           <div class="center-box">
             <p><strong>Thank you for visiting EASE!</strong></p>
@@ -467,7 +508,10 @@
         return;
       }
 
+      toolbarEl.style.display = "flex";
+      countEl.textContent = `Showing ${filtered.length} ready review${filtered.length > 1 ? "s" : ""}`;
       listEl.innerHTML = "";
+
       filtered.forEach((item) => {
         const card = document.createElement("div");
         card.className = "card" + (markedIds.has(item.id) ? " used-locally" : "");
@@ -475,10 +519,14 @@
 
         const top = document.createElement("div");
         top.className = "card-top";
-        top.innerHTML = `
-          <span class="badge">${item.category || "Customer Review"}</span>
-          <span class="status-note">✓ Selected — Ready to Post</span>
-        `;
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = item.category || "Customer Review";
+        const note = document.createElement("span");
+        note.className = "status-note";
+        note.textContent = "✓ Selected — Ready to Post";
+        top.appendChild(badge);
+        top.appendChild(note);
         card.appendChild(top);
 
         const ta = document.createElement("textarea");
@@ -500,25 +548,35 @@
             a.href = getImgUrl(imgName);
             a.download = imgName.trim();
             a.onclick = () => markReviewUsed(item.id, card);
-            a.innerHTML = `
-              <img src="${getImgUrl(imgName)}" alt="${imgName.replace(/\.[^.]+$/, "").replace(/[-_]/g, " ")}" loading="lazy" />
-              <span class="photo-dl-tag">Save</span>
-            `;
+
+            const img = document.createElement("img");
+            img.src = getImgUrl(imgName);
+            img.alt = imgName.replace(/\.[^.]+$/, "").replace(/[-_]/g, " ");
+            img.loading = "lazy";
+
+            const tag = document.createElement("span");
+            tag.className = "photo-dl-tag";
+            tag.textContent = "Save";
+
+            a.appendChild(img);
+            a.appendChild(tag);
             grid.appendChild(a);
           });
           card.appendChild(grid);
 
+          const n = item.images.length;
+          const label = `${n} Photo${n > 1 ? "s" : ""}`;
           const btnRow = document.createElement("div");
           btnRow.className = "btn-row";
 
           const btnAndroid = document.createElement("button");
           btnAndroid.className = "btn btn-android";
-          btnAndroid.textContent = `⬇ Save Photos (Android)`;
+          btnAndroid.textContent = `⬇ Save ${label} (Android)`;
           btnAndroid.onclick = () => saveAndroid(item, card);
 
           const btnIOS = document.createElement("button");
           btnIOS.className = "btn btn-ios";
-          btnIOS.textContent = `⬆ Save Photos (iPhone)`;
+          btnIOS.textContent = `⬆ Save ${label} (iPhone)`;
           btnIOS.onclick = () => saveIOS(item, card);
 
           btnRow.appendChild(btnAndroid);
@@ -533,15 +591,33 @@
         card.appendChild(btnCopy);
 
         listEl.appendChild(card);
-        if (item.images && item.images.length) observer.observe(card);
+        if (isIOS && item.images && item.images.length) observer.observe(card);
       });
     }
+
+    document.getElementById("shuffleBtn").onclick = () => {
+      shuffle(allItems);
+      renderList();
+      showToast("Reviews shuffled!", 1500);
+    };
 
     async function loadReviews() {
       try {
         const res = await fetch(`${SCRIPT_URL}?action=get&_t=${Date.now()}`);
         const json = await res.json();
-        allItems = (json && json.items) ? json.items : [];
+        const raw = (json && json.items) ? json.items : [];
+        allItems = shuffle(
+          raw.map((item) => ({ ...item, images: normalizeImages(item.images) }))
+        );
+
+        const urlCat = new URLSearchParams(window.location.search).get("cat");
+        if (urlCat) {
+          const match = allItems.find(
+            (i) => i.category && i.category.toLowerCase() === urlCat.trim().toLowerCase()
+          );
+          if (match) activeCategory = match.category;
+        }
+
         renderTabs();
         renderList();
       } catch (e) {
